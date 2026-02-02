@@ -1,0 +1,27 @@
+{
+    "email": "USER_EMAIL",
+    "password": "USER_PASSWORD",
+    "gemini_api_key": "GEMINI_API_KEY",
+    "form_details": [
+        {
+            "label": "Jurisdiction",
+            "value": "Istanbul"
+        },
+        {
+            "label": "Location",
+            "value": "Istanbul"
+        },
+        {
+            "label": "Visa Type",
+            "value": "Schengen Visa/ Short Term Visa"
+        },
+        {
+            "label": "Visa Sub Type",
+            "value": "Conference and Congress Visa"
+        },
+        {
+            "label": "Category",
+            "value": "Normal"
+        }
+    ]
+}

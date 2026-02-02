@@ -1,0 +1,7 @@
+*.png
+__pycache__/
+*.log
+.DS_Store
+.human/
+.agent/
+brain/
