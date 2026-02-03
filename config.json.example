@@ -1,7 +1,9 @@
 {
-    "email": "USER_EMAIL",
-    "password": "USER_PASSWORD",
-    "gemini_api_key": "GEMINI_API_KEY",
+    "email": "ORNEK_EMAIL@gmail.com",
+    "password": "ORNEK_SIFRE",
+    "gemini_api_key": "BURAYA_GEMINI_API_KEY_GELECEK",
+    "telegram_bot_token": "TELEGRAM_BOT_TOKEN_BURAYA",
+    "telegram_chat_id": "TELEGRAM_CHAT_ID_BURAYA",
     "form_details": [
         {
             "label": "Jurisdiction",

@@ -30,15 +30,32 @@ Proje dizininde `config.json.example` dosyasının adını `config.json` olarak 
 
 ```json
 {
-    "email": "SIZIN_EMAIL_ADRESINIZ",
-    "password": "SIZIN_SIFRENIZ",
-    "gemini_api_key": "AIzaSy...",
+    "email": "ORNEK_EMAIL@gmail.com",
+    "password": "ORNEK_SIFRE",
+    "gemini_api_key": "BURAYA_GEMINI_API_KEY_GELECEK",
+    "telegram_bot_token": "TELEGRAM_BOT_TOKEN_BURAYA",
+    "telegram_chat_id": "TELEGRAM_CHAT_ID_BURAYA",
     "form_details": [
         {
             "label": "Jurisdiction",
             "value": "Istanbul"
         },
-        ...
+        {
+            "label": "Location",
+            "value": "Istanbul"
+        },
+        {
+            "label": "Visa Type",
+            "value": "Schengen Visa/ Short Term Visa"
+        },
+        {
+            "label": "Visa Sub Type",
+            "value": "Conference and Congress Visa"
+        },
+        {
+            "label": "Category",
+            "value": "Normal"
+        }
     ]
 }
 ```
@@ -46,6 +63,16 @@ Proje dizininde `config.json.example` dosyasının adını `config.json` olarak 
 *   **email/password**: BLS hesabınızın giriş bilgileri.
 *   **gemini_api_key**: Captcha çözümü için gerekli API anahtarı.
 *   **form_details**: Randevu formunda seçilmesini istediğiniz değerler.
+
+## Telegram Bildirimleri (Opsiyonel) 📱
+
+Eğer slot bulunduğunda telefonunuza mesaj gelmesini istiyorsanız:
+
+1.  **Bot Oluşturma**: Telegram'da `@BotFather`'ı bulun, `/newbot` yazın ve botunuza bir isim verin. Size vereceği **Token**'ı kopyalayın.
+2.  **Bota Başla**: Oluşturduğunuz botu Telegram'da arayıp bulun ve **Start** (Başlat) butonuna basın. (Bunu yapmazsanız bot size mesaj atamaz!)
+3.  **Chat ID Alma**: Telegram'da `@userinfobot`'u bulun, `/start` yazın. Size vereceği **Id** sizin Chat ID'nizdir.
+4.  **Config**: Bu bilgileri `config.json` dosyasındaki ilgili yerlere yapıştırın.
+5.  Artık slot bulunduğunda Telegram'dan "MÜJDE!" mesajı alacaksınız. 🥳
 
 ## Kullanım ▶️
 

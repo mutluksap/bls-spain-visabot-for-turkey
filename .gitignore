@@ -5,3 +5,6 @@ __pycache__/
 .human/
 .agent/
 brain/
+main_eng.py
+list_models.py
+config.json

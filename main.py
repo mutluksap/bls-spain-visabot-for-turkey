@@ -8,6 +8,9 @@ import re
 import json
 import os
 
+import urllib.request
+import urllib.parse
+
 def load_config():
     try:
         with open('config.json', 'r', encoding='utf-8') as f:
@@ -18,6 +21,35 @@ def load_config():
 
 CONFIG = load_config()
 
+def send_telegram_message(message):
+    """
+    Telegram botu üzerinden mesaj gönderir.
+    """
+    bot_token = CONFIG.get("telegram_bot_token", "").strip()
+    chat_id = CONFIG.get("telegram_chat_id", "").strip()
+    
+    if not bot_token or not chat_id:
+        print("Telegram ayarları eksik, mesaj gönderilemedi.")
+        return
+
+    try:
+        base_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+        data = urllib.parse.urlencode({
+            "chat_id": chat_id,
+            "text": message
+        }).encode("utf-8")
+        
+        req = urllib.request.Request(base_url, data=data, method='POST')
+        with urllib.request.urlopen(req) as response:
+            print("Telegram bildirimi gönderildi.")
+    except Exception as e:
+        print(f"Telegram mesajı gönderilirken hata: {e}")
+        try:
+             # Hata detayını yazdırmayı dene (HTTPError ise)
+             print(e.read().decode())
+        except:
+             pass
+
 def main():
     if not CONFIG:
         print("HATA: Config yüklenemediği için çıkılıyor.")
@@ -27,6 +59,8 @@ def main():
     
     print("Chrome Driver başlatılıyor...")
     driver = uc.Chrome(options=options, headless=False, use_subprocess=False, version_main=144)
+
+    send_telegram_message("🤖 BLS İspanya Vize Botu çalışmaya başladı! Slot takibi aktif. 🇪🇸")
 
     while True: 
         try:
@@ -176,7 +210,12 @@ def main():
                 # 3. Randevu formu dolduruluyor
                 print("Form dolduruluyor...")
                 time.sleep(1)
-                fill_appointment_details(driver)
+                form_success = fill_appointment_details(driver)
+                
+                if not form_success:
+                    print("Form doldurulamadığı için bu deneme geçersiz sayılıyor. Başa dönülüyor...")
+                    time.sleep(2)
+                    continue
 
                 # 4. Üçüncü Captcha kontrolü (Form sonrası)
                 time.sleep(1) 
@@ -189,7 +228,9 @@ def main():
 
                 temp = check_slot_availability(driver)
                 if temp:
-                    print("\n\n MÜJDE! Slotlar açık görünüyor!")
+                    msg = "🇪🇸 MÜJDE! İspanya Vize Randevusu Bulundu! Hemen kontrol et!"
+                    print(f"\n\n {msg}")
+                    send_telegram_message(msg)
                     # Başarılı olunca duruyoruz
                     time.sleep(10000)
                     return 
@@ -233,6 +274,8 @@ def check_slot_availability(driver):
         elements = driver.find_elements(By.XPATH, xpath)
         
         if not elements:
+            # EĞER FORM BAŞARIYLA GÖNDERİLMİŞSE VE HATA YOKSA SLOT VARDIR.
+            # ANCAK BURAYA GELMEDEN ÖNCE sayfa yapısını da kontrol edebiliriz.
             print("SONUÇ: Hata mesajı bulunamadı. SLOT OLABİLİR! (Olumlu)")
             return True
 
@@ -255,6 +298,7 @@ def check_slot_availability(driver):
 def fill_appointment_details(driver):
     """
     Kendo UI formunu doldurur.
+    Başarılı olursa True, hata olursa False döner.
     """
     # Config dosyasından form detaylarını alıyoruz
     fields = []
@@ -274,69 +318,93 @@ def fill_appointment_details(driver):
     try:
         wait = WebDriverWait(driver, 1)
         
+        failed_fields = False
+        
         for label_text, option_text in fields:
             print(f"Seçiliyor: {label_text} -> {option_text}")
             
-            # 1. Etiketin görünür kapsayıcısını bul
-            xpath_label = f"//label[contains(text(), '{label_text}')]"
-            all_labels = driver.find_elements(By.XPATH, xpath_label)
-            
             target_dropdown = None
-            
-            for lbl in all_labels:
-                if lbl.is_displayed():
-                    try:
-                        dd = lbl.find_element(By.XPATH, "./following-sibling::span[contains(@class, 'k-dropdown')]")
-                        if dd.is_displayed():
-                            target_dropdown = dd
-                            break
-                    except:
-                        pass
-            
-            if not target_dropdown:
-                print(f"Uyarı: {label_text} için görünür dropdown bulunamadı.")
-                continue
-                
-            # 2. Dropdown'ı aç
-            driver.execute_script("arguments[0].scrollIntoView(true);", target_dropdown)
-            time.sleep(0.2)
-            target_dropdown.click()
-            
-            # 3. Seçeneği bul ve tıkla
             try:
+                # 1. Etiketin görünür kapsayıcısını bul
+                xpath_label = f"//label[contains(text(), '{label_text}')]"
+                all_labels = driver.find_elements(By.XPATH, xpath_label)
+                
+                for lbl in all_labels:
+                    if lbl.is_displayed():
+                        try:
+                            dd = lbl.find_element(By.XPATH, "./following-sibling::span[contains(@class, 'k-dropdown')]")
+                            if dd.is_displayed():
+                                target_dropdown = dd
+                                break
+                        except:
+                            pass
+                
+                if not target_dropdown:
+                    print(f"Uyarı: {label_text} için görünür dropdown bulunamadı.")
+                    failed_fields = True
+                    continue
+                    
+                # 2. Dropdown'ı aç
+                driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", target_dropdown)
+                time.sleep(0.3)
+                try:
+                    target_dropdown.click()
+                except:
+                    driver.execute_script("arguments[0].click();", target_dropdown)
+                
+                # 3. Seçeneği bul ve tıkla
                 option_xpath = f"//ul[@aria-hidden='false']//li[contains(text(), '{option_text}')]"
                 option_el = wait.until(EC.element_to_be_clickable((By.XPATH, option_xpath)))
-                option_el.click()
+                try:
+                    option_el.click()
+                except:
+                    driver.execute_script("arguments[0].click();", option_el)
                 print(f"Seçildi: {option_text}")
                 
-                time.sleep(0.3) 
+                time.sleep(0.5) # Bekleme süresini biraz artırdık cascade için
             except Exception as e:
                 print(f"Seçerken hata oldu {option_text}: {e}")
+                failed_fields = True
+
+        if failed_fields:
+            print("Bazı alanlar seçilemediği için işlem iptal ediliyor.")
+            return False
 
         # 4. 'Appointment For' -> 'Individual' seçimi
         print("Appointment For -> Individual ayarlanıyor")
         try:
             ind_labels = driver.find_elements(By.XPATH, "//label[contains(text(), 'Individual')]")
+            found_individual = False
             for lbl in ind_labels:
                 if lbl.is_displayed():
                     radio = lbl.find_element(By.XPATH, "./preceding-sibling::input[@type='radio']")
                     driver.execute_script("arguments[0].click();", radio)
                     print("Individual işaretlendi.")
+                    found_individual = True
                     break
+            if not found_individual:
+                 print("Individual seçeneği bulunamadı.")
+                 return False
         except Exception as e:
              print(f"Kişi sayısı seçilirken hata: {e}")
+             return False
 
         # 5. Formu Gönder
         print("Form gönderiliyor...")
         try:
              submit_btn = driver.find_element(By.ID, "btnSubmit")
+             driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", submit_btn)
+             time.sleep(0.5)
              driver.execute_script("arguments[0].click();", submit_btn)
              print("Form Submit edildi.")
+             return True
         except Exception as e:
              print(f"Form gönderirken hata: {e}")
+             return False
 
     except Exception as e:
         print(f"Form doldurma hatası: {e}")
+        return False
 
 def handle_captcha_process(driver, is_login=True):
     """
@@ -462,9 +530,8 @@ def solve_captcha_with_ai(api_key, image_path, target_number=None):
         from PIL import Image
         import json
         
-        print("Yapay Zeka ayarlanıyor...")
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-flash-latest')
+        model = genai.GenerativeModel('gemini-2.5-flash')
         img = Image.open(image_path)
         
         prompt = """
@@ -484,7 +551,8 @@ def solve_captcha_with_ai(api_key, image_path, target_number=None):
         print(f"Resim Gemini'ye gönderiliyor...")
         response = model.generate_content([prompt, img])
         print(f"AI Cevabı:\n{response.text}")
-        
+        usage = response.usage_metadata
+        print(f"Token Kullanımı: {usage.prompt_token_count} prompt, {usage.candidates_token_count} candidate, {usage.total_token_count} total")
         text = response.text
         json_match = re.search(r"\{.*\}", text, re.DOTALL)
         if json_match:
