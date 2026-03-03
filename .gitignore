@@ -4,6 +4,8 @@ __pycache__/
 .DS_Store
 .human/
 .agent/
+*.html
+*.txt
 brain/
 main_eng.py
 list_models.py

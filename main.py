@@ -8,8 +8,44 @@ import re
 import json
 import os
 
+
+import argparse
 import urllib.request
 import urllib.parse
+import datetime
+
+# --- LOG SİSTEMİ ---
+original_print = print
+def log(*args, **kwargs):
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    msg = " ".join(map(str, args))
+    full_msg = f"[{timestamp}] {msg}"
+    original_print(full_msg, **kwargs)
+    try:
+        with open("log.txt", "a", encoding="utf-8") as f:
+            f.write(full_msg + "\n")
+    except:
+        pass
+
+#Overriding print function so that it logs to file too
+print = log
+# -------------------
+
+def check_application_unavailable(driver):
+    """
+    'Application Temporarily Unavailable' hatasını kontrol eder.
+    Varsa 300sn bekler ve True döner.
+    """
+    try:
+        if "Application Temporarily Unavailable" in driver.page_source:
+             print("🛑 SİTE ÇÖKTÜ: 'Application Temporarily Unavailable' hatası tespit edildi.")
+             print("5 dakika (300sn) bekleniyor...")
+             time.sleep(300)
+             print("Bekleme bitti, tekrar deneniyor...")
+             return True
+        return False
+    except:
+        return False
 
 def load_config():
     try:
@@ -55,10 +91,15 @@ def main():
         print("HATA: Config yüklenemediği için çıkılıyor.")
         return
 
+    # Argümanları al
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--headless", action="store_true", help="Tarayıcıyı arkaplanda (gizli) çalıştırır.")
+    args = parser.parse_args()
+
     options = uc.ChromeOptions()
     
     print("Chrome Driver başlatılıyor...")
-    driver = uc.Chrome(options=options, headless=False, use_subprocess=False, version_main=144)
+    driver = uc.Chrome(options=options, headless=args.headless, use_subprocess=False, version_main=144)
 
     send_telegram_message("🤖 BLS İspanya Vize Botu çalışmaya başladı! Slot takibi aktif. 🇪🇸")
 
@@ -68,6 +109,11 @@ def main():
             url = "https://turkey.blsspainglobal.com/Global/account/login"
             print(f"Siteye gidiliyor: {url}")
             driver.get(url)
+            
+            # --- Hata Kontrolü ---
+            if check_application_unavailable(driver):
+                continue
+            # ---------------------
 
             wait = WebDriverWait(driver, 15)
 
@@ -198,6 +244,12 @@ def main():
                 driver.get(target_url)
                 print("Randevu sayfasına gidildi.")
                 
+                # --- Hata Kontrolü ---
+                if check_application_unavailable(driver):
+                    print("Randevu sayfasında çökme. Login ekranına (dış döngüye) dönülüyor...")
+                    break # İç döngüyü kır, dış döngüye (re-login) git
+                # ---------------------
+                
                 # 0. Oturum süresi doldu mu kontrolü (Gittikten sonra)
                 time.sleep(1)
                 if check_session_expired(driver):
@@ -213,9 +265,9 @@ def main():
                 form_success = fill_appointment_details(driver)
                 
                 if not form_success:
-                    print("Form doldurulamadığı için bu deneme geçersiz sayılıyor. Başa dönülüyor...")
+                    print("Form doldurulamadığı için çıkış yapılıyor (Muhtemel oturum hatası). Giriş ekranına dönülüyor...")
                     time.sleep(2)
-                    continue
+                    break
 
                 # 4. Üçüncü Captcha kontrolü (Form sonrası)
                 time.sleep(1) 
@@ -230,13 +282,16 @@ def main():
                 if temp:
                     msg = "🇪🇸 MÜJDE! İspanya Vize Randevusu Bulundu! Hemen kontrol et!"
                     print(f"\n\n {msg}")
-                    send_telegram_message(msg)
-                    # Başarılı olunca duruyoruz
-                    time.sleep(10000)
+                    for i in range(15):
+                        send_telegram_message(msg)
+                        time.sleep(1)
+                    # Başarılı olunca
+                    print("İşlem tamamlandı. Tarayıcı açık kalacak.")
+                    input("Programı kapatmak için ENTER tuşuna basınız...")
                     return 
                 else: 
-                    print("Slot yok. 60 saniye bekleyip tekrar deneyeceğim...")
-                    time.sleep(60)
+                    print("Slot yok. 45 saniye bekleyip tekrar deneyeceğim...")
+                    time.sleep(45)
                 counter+=1
                 print(f"{counter}. kez kontrol edildi.")
 
@@ -262,12 +317,195 @@ def check_session_expired(driver):
     except:
         return False
 
+# --- YENİ EKLENEN FONKSİYON ---
+def perform_auto_booking(driver):
+    """
+    Slot sayfasındayken otomatik tarih ve slot seçip butona basar.
+    """
+    print(">>> OTO-REZERVASYON MODU BAŞLATILIYOR <<<")
+    
+    import json
+    import re
+    
+    # 1. Sayfa kaynağındaki availDates değişkenini bul
+    try:
+        page_source = driver.page_source
+        match = re.search(r'var availDates = ({.*?});', page_source)
+        if not match:
+            print("HATA: availDates değişkeni bulunamadı!")
+            return False
+            
+        json_str = match.group(1)
+        avail_dates = json.loads(json_str)
+        
+        # 2. Uygun tarihleri bul (AppointmentDateType == 0)
+        # Type 0: Available, 1: Full, 2: Holiday, 3: Weekend
+        valid_dates = [d for d in avail_dates.get('ad', []) if d['AppointmentDateType'] == 0]
+        
+        if not valid_dates:
+            print("HATA: JSON içinde hiç uygun tarih (Type 0) bulunamadı!")
+            # Y ine de belki görsel olarak vardır, manuel devam edilebilir ama log düşelim
+            return False
+            
+        first_date = valid_dates[0]
+        date_value = first_date['DateValue'] # Örn: "2026/1/10" (Kendo formatı)
+        print(f"Hedef Tarih Bulundu: {date_value}")
+        
+        # 3. Tarihi Seç
+        # Kendo DatePicker'ı aç
+        # Not: Sayfada birden fazla datepicker olabilir, görünür olanı bulmalıyız.
+        # ID'ler random (zwtykqqq, wmkfsvnes vb.) ama hepsi .k-datepicker class'ına sahip
+        
+        wait = WebDriverWait(driver, 10)
+        
+        # Görünür datepicker inputunu bul
+        datepicker_inputs = driver.find_elements(By.CSS_SELECTOR, "input[data-role='datepicker']")
+        target_input_id = None
+        
+        for inp in datepicker_inputs:
+             if inp.is_displayed():
+                 target_input_id = inp.get_attribute("id")
+                 break
+                 
+        if not target_input_id:
+            print("Görünür DatePicker bulunamadı, .k-widget wrapper kontrol ediliyor...")
+            widgets = driver.find_elements(By.CSS_SELECTOR, ".k-widget.k-datepicker")
+            for w in widgets:
+                if w.is_displayed():
+                   inp = w.find_element(By.CSS_SELECTOR, "input")
+                   target_input_id = inp.get_attribute("id")
+                   break
+
+        if target_input_id:
+            print(f"DatePicker ID: {target_input_id}")
+            # Takvimi aç (ikonuna tıkla)
+            # Inputun hemen yanındaki .k-select butonuna tıkla
+            driver.execute_script(f"$('#{target_input_id}').data('kendoDatePicker').open();")
+            time.sleep(1)
+            
+            # Tarih hücresini bul ve tıkla
+            # Kendo takvimi body'nin sonuna eklenir, id'si {input_id}_dateview olur
+            date_view_id = f"{target_input_id}_dateview"
+            
+            # Hücre seçici: a[data-value='2026/1/10']
+            cell_xpath = f"//div[@id='{date_view_id}']//a[@data-value='{date_value}']"
+            
+            try:
+                cell = wait.until(EC.element_to_be_clickable((By.XPATH, cell_xpath)))
+                cell.click()
+                print("Tarih hücresine tıklandı.")
+            except Exception as e:
+                print(f"Tarih tıklanamadı (JS ile denenecek): {e}")
+                driver.execute_script(f"""
+                   var dp = $('#{target_input_id}').data('kendoDatePicker');
+                   dp.value('{first_date['DateText']}'); // 2026-02-10
+                   dp.trigger('change');
+                """)
+        else:
+            print("HATA: Hiçbir DatePicker bulunamadı!")
+            return False
+
+        # 4. Slot Seçimi
+        print("Slotların yüklenmesi bekleniyor...")
+        # Loader'ın kaybolmasını bekle
+        try:
+             wait.until(EC.invisibility_of_element_located((By.CLASS_NAME, "preloader")))
+             wait.until(EC.invisibility_of_element_located((By.CLASS_NAME, "global-overlay")))
+        except:
+             pass
+             
+        time.sleep(0.5) # Garanti olsun
+        
+        # Görünür slot dropdown'ını bul
+        # Label: "Appointment Slot", input id random
+        # En mantıklısı visible k-dropdown bulmak
+        
+        dropdowns = driver.find_elements(By.CSS_SELECTOR, ".k-widget.k-dropdown")
+        target_slot_dropdown = None
+        
+        for dd in dropdowns:
+            if dd.is_displayed():
+                # İçindeki inputun adını kontrol et (zfbnz vs)
+                # Kendo yapısı: span.k-dropdown > ... > input[data-role=dropdownlist]
+                try:
+                    inp = dd.find_element(By.CSS_SELECTOR, "input[data-role='dropdownlist']")
+                    # Datepicker olmayanları ayırt et (gerçi datepicker classı ayrı)
+                    # Ve labelında Slot yazan parenti kontrol edebiliriz ama basitçe visible dropdown diyelim
+                    target_slot_dropdown = dd
+                    break
+                except:
+                    continue
+        
+        if target_slot_dropdown:
+            print("Slot Dropdown bulundu.")
+            target_slot_dropdown.click() # Listeyi aç
+            time.sleep(1)
+            
+            # Yeşil slotu bul (bg-success)
+            # Liste body'e eklenir, ul'lerde arayacağız
+            success_slot_xpath = "//ul[@class='k-list k-reset']//li//div[contains(@class, 'bg-success')]"
+            try:
+                slot_item = wait.until(EC.element_to_be_clickable((By.XPATH, success_slot_xpath)))
+                print(f"Müsait Slot Bulundu: {slot_item.text}")
+                slot_item.click()
+            except Exception as e:
+                print("MÜSAİT (YEŞİL) SLOT BULUNAMADI! Kırmızı olabilir veya liste açılmadı.")
+                return False
+        else:
+            print("HATA: Slot dropdown bulunamadı!")
+            return False
+            
+        # 5. Submit Butonuna Bas
+        time.sleep(1)
+        submit_btn = driver.find_element(By.ID, "btnSubmit")
+        print("Randevu Onay (Submit) butonuna basılıyor...")
+        # submit_btn.click() # RİSKLİ! Test için şimdilik logluyoruz
+        # Kullanıcı onayıyla açalım:
+        submit_btn.click() 
+        print("BUTONA BASILDI! Hayırlı olsun.")
+        
+        return True
+
+    except Exception as e:
+        print(f"Oto-Rezervasyon Hatası: {e}")
+        import traceback
+        traceback.print_exc()
+        return False
+        
 def check_slot_availability(driver):
     """
     'No slots available' yazısını kontrol eder.
     """
+    # 1. Başarılı senaryo kontrolü (Slot Seçim Ekranı)
+    try:
+        if "Book New Appointment - Slot Selection" in driver.page_source:
+             print("!!! RANDEVU SEÇİMİ SAYFASI YAKALANDI !!!")
+             # Oto-Rezervasyon Fonksiyonunu Çağır
+             booking_result = perform_auto_booking(driver)
+             
+             if booking_result:
+                 return True # Ana döngüde müjde mesajını tetiklesin
+             else:
+                 print("Oto-booking denendi ama başarısız oldu. Yine de bildirilecek.")
+                 return True
+    except:
+        pass
+
+    # 2. Hata mesajı kontrolü (Slot Yok)
     error_text_fragment = "Currently, no slots are available"
     print(f"Hata mesajı aranıyor: '{error_text_fragment}'...")
+    
+    time.sleep(0.5)
+    try:
+        html_content = driver.page_source
+        # CSS ve resimlerin düzgün görünmesi için base tag ekliyoruz
+        if "<head>" in html_content:
+            html_content = html_content.replace("<head>", '<head><base href="https://turkey.blsspainglobal.com/">')
+        
+        with open("last_slot_check.html", "w", encoding="utf-8") as f:
+            f.write(html_content)
+    except:
+        pass
     
     try:
         xpath = f"//*[contains(text(), '{error_text_fragment}')]"
@@ -276,8 +514,10 @@ def check_slot_availability(driver):
         if not elements:
             # EĞER FORM BAŞARIYLA GÖNDERİLMİŞSE VE HATA YOKSA SLOT VARDIR.
             # ANCAK BURAYA GELMEDEN ÖNCE sayfa yapısını da kontrol edebiliriz.
-            print("SONUÇ: Hata mesajı bulunamadı. SLOT OLABİLİR! (Olumlu)")
-            return True
+            # DEĞİŞİKLİK: Kullanıcı isteği üzerine, ne slot sayfası ne de hata mesajı yoksa
+            # Boş yere uyarmamak için False dönüyoruz.
+            print("SONUÇ: Hata mesajı bulunamadı ama Slot Seçim Sayfası da değil. (Yine de devam ediliyor)")
+            return False
 
         for el in elements:
             is_visible = el.is_displayed()
@@ -288,9 +528,6 @@ def check_slot_availability(driver):
             if is_visible:
                 print("   -> Sonuç: SLOT YOK (Maalesef).")
                 return False
-            else:
-                print("   -> Sonuç: Hata mesajı var ama gizli. (Şüpheli/Olumlu?)")
-                return True
     except Exception as e:
         print(f"Sonuç kontrolü sırasında hata: {e}")
         return False 
@@ -409,56 +646,66 @@ def fill_appointment_details(driver):
 def handle_captcha_process(driver, is_login=True):
     """
     Captcha işlemini yönetir.
+    Başarısız olursa 3 kereye kadar tekrar dener.
     """
-    print("Captcha talimatı aranıyor...")
-    try:
-        time.sleep(0.5) 
-
-        instruction_elements = driver.find_elements(By.XPATH, "//*[contains(text(), 'Please select all boxes with number')]")
-        instruction_element = None
-        for el in instruction_elements:
-            if el.is_displayed():
-                instruction_element = el
-                break
+    max_retries = 3
+    
+    for attempt in range(max_retries):
+        print(f"Captcha işlemi başlatılıyor... (Deneme {attempt+1}/{max_retries})")
         
-        if not instruction_element:
-            print("Görünür captcha talimatı yok. Pas geçiliyor.")
-            return False
-
-        text = instruction_element.text
-        print(f"Talimat bulundu: {text}")
-        
-        match = re.search(r"number\s+(\d+)", text)
-        if match:
-             print(f"İstenen Sayı: {match.group(1)}")
-        else:
-            print("Sayı okunamadı.")
-            return False
-
-        # Ekran görüntüsü alma
-        captcha_container = instruction_element
-        found_container = False
-        for _ in range(5):
-            try:
-                captcha_container = captcha_container.find_element(By.XPATH, "./..")
-                size = captcha_container.size
-                if size['height'] > 100 and size['width'] > 100:
-                    found_container = True
-                    break
-            except:
-                break
-        
-        if found_container:
-            captcha_container.screenshot("auth.png")
-        else:
-            driver.save_screenshot("full_page.png")
-            from PIL import Image
-            img = Image.open("full_page.png")
-            loc = instruction_element.location
-            img.crop((max(0, loc['x'] - 50), max(0, loc['y'] - 50), loc['x'] + 500, loc['y'] + 600)).save("auth.png")
-
-        # AI ile Çözüm
         try:
+            # 1. Talimat bulma
+            print("Captcha talimatı aranıyor...")
+            time.sleep(1) # Sayfa yüklenmesi için kısa bekleme
+
+            instruction_elements = driver.find_elements(By.XPATH, "//*[contains(text(), 'Please select all boxes with number')]")
+            instruction_element = None
+            for el in instruction_elements:
+                if el.is_displayed():
+                    instruction_element = el
+                    break
+            
+            if not instruction_element:
+                print("Görünür captcha talimatı yok. Pas geçiliyor.")
+                return False # Captcha yoksa başarılı kabul edip çıkıyoruz (veya yok sayıyoruz)
+
+            text = instruction_element.text
+            print(f"Talimat bulundu: {text}")
+            
+            match = re.search(r"number\s+(\d+)", text)
+            if match:
+                 print(f"İstenen Sayı: {match.group(1)}")
+            else:
+                print("Sayı okunamadı.")
+                if attempt < max_retries - 1:
+                     # Sayı okunamadıysa reload deneyelim
+                     reload_captcha(driver)
+                     continue
+                return False
+
+            # 2. Ekran görüntüsü alma
+            captcha_container = instruction_element
+            found_container = False
+            for _ in range(5):
+                try:
+                    captcha_container = captcha_container.find_element(By.XPATH, "./..")
+                    size = captcha_container.size
+                    if size['height'] > 100 and size['width'] > 100:
+                        found_container = True
+                        break
+                except:
+                    break
+            
+            if found_container:
+                captcha_container.screenshot("auth.png")
+            else:
+                driver.save_screenshot("full_page.png")
+                from PIL import Image
+                img = Image.open("full_page.png")
+                loc = instruction_element.location
+                img.crop((max(0, loc['x'] - 50), max(0, loc['y'] - 50), loc['x'] + 500, loc['y'] + 600)).save("auth.png")
+
+            # 3. AI ile Çözüm
             api_key = CONFIG.get("gemini_api_key", "")
             if not api_key:
                  print("UYARI: Config dosyasında API Key yok!")
@@ -504,25 +751,67 @@ def handle_captcha_process(driver, is_login=True):
                 
                 print("Captcha Submit yapılıyor...")
                 try:
-                    time.sleep(0.1)
+                    time.sleep(0.5)
                     submit_btn = WebDriverWait(driver, 5).until(
                         EC.element_to_be_clickable((By.XPATH, "//button[contains(text(), 'Submit')]"))
                     )
+                    driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", submit_btn)
+                    time.sleep(0.2)
                     driver.execute_script("arguments[0].click();", submit_btn)
                     print("Captcha yollandı.")
                     
-                    if is_login:
-                        time.sleep(3)
+                    time.sleep(2) # Gönderim sonrası kontrol için bekleme
+
+                    # 4. Hata Kontrolü (Validation Summary)
+                    print("Hata kontrolü yapılıyor...")
+                    try:
+                        error_xpath = "//*[contains(text(), 'Invalid captcha selection')]"
+                        error_msgs = driver.find_elements(By.XPATH, error_xpath)
+                        has_error = False
+                        for err in error_msgs:
+                            if err.is_displayed():
+                                has_error = True
+                                break
+                        
+                        if has_error:
+                            print("⚠️ HATA: 'Invalid captcha selection' uyarısı görüldü.")
+                            if attempt < max_retries - 1:
+                                print("Yeniden denenecek (Reload)...")
+                                reload_captcha(driver)
+                                time.sleep(1)
+                                continue # Döngünün başına dön
+                            else:
+                                print("Maksimum deneme sayısına ulaşıldı. Başarısız.")
+                                return False
+                        else:
+                            print("✅ Captcha hatası görünmüyor, başarılı kabul ediliyor.")
+                            if is_login:
+                                time.sleep(3)
+                            return True
+
+                    except Exception as e:
+                        print(f"Hata kontrolü sırasında istisna: {e}")
+                        return True # Hata kontrolünde sorun çıktıysa, akışı bozmayalım
+
                 except Exception as e:
                     print(f"Captcha gönderirken hata: {e}")
 
         except Exception as e:
             print(f"AI/Mantık Hatası: {e}")
 
-        return True
-    except Exception as e:
-        print(f"Genel Captcha Hatası: {e}")
-        return False
+    return False
+
+def reload_captcha(driver):
+    """
+    Captcha'yı yenilemek için 'Reload' butonuna tıklar.
+    """
+    try:
+        print("Captcha yenileniyor (Reload)...")
+        reload_btn = driver.find_element(By.XPATH, "//*[contains(text(), 'Reload')]")
+        driver.execute_script("arguments[0].click();", reload_btn)
+        time.sleep(2)
+    except:
+        print("Reload butonu bulunamadı veya tıklanamadı.")
 
 def solve_captcha_with_ai(api_key, image_path, target_number=None):
     try:
@@ -531,7 +820,7 @@ def solve_captcha_with_ai(api_key, image_path, target_number=None):
         import json
         
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-2.5-flash')
+        model = genai.GenerativeModel('gemini-2.0-flash')
         img = Image.open(image_path)
         
         prompt = """

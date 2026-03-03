@@ -4,6 +4,7 @@
     "gemini_api_key": "BURAYA_GEMINI_API_KEY_GELECEK",
     "telegram_bot_token": "TELEGRAM_BOT_TOKEN_BURAYA",
     "telegram_chat_id": "TELEGRAM_CHAT_ID_BURAYA",
+    "callmebot_username": "BURAYA_CALLMEBOT_USERNAME_GELECEK",
     "form_details": [
         {
             "label": "Jurisdiction",

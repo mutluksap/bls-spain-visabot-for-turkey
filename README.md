@@ -77,9 +77,14 @@ Eğer slot bulunduğunda telefonunuza mesaj gelmesini istiyorsanız:
 ## Kullanım ▶️
 
 Terminal veya komut satırında scripti çalıştırın:
-
 ```bash
 python main.py
+```
+
+**Arkaplanda Çalıştırma (Headless):**
+Tarayıcı penceresi açılmadan, gizli çalışması için:
+```bash
+python main.py --headless
 ```
 
 Script sırasıyla:
