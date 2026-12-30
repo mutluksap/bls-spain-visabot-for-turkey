@@ -7,6 +7,7 @@ import time
 import re
 import json
 import os
+import subprocess
 
 
 import argparse
@@ -86,6 +87,27 @@ def send_telegram_message(message):
         except:
              pass
 
+def get_chrome_major_version(chrome_path):
+    """
+    Kurulu Chrome'un ana sürüm numarasını döner (örn: 144). Bulunamazsa None döner.
+    """
+    if not chrome_path:
+        return None
+    try:
+        if os.name == "nt":
+            # Windows'ta 'chrome.exe --version' çıktı vermez, sürüm dosya bilgisinden okunur
+            escaped_path = chrome_path.replace("'", "''")
+            cmd = ["powershell", "-NoProfile", "-Command",
+                   f"(Get-Item -LiteralPath '{escaped_path}').VersionInfo.ProductVersion"]
+        else:
+            cmd = [chrome_path, "--version"]
+        output = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+        match = re.search(r"(\d+)\.\d+\.\d+", output)
+        return int(match.group(1)) if match else None
+    except Exception as e:
+        print(f"Chrome sürümü okunamadı: {e}")
+        return None
+
 def main():
     if not CONFIG:
         print("HATA: Config yüklenemediği için çıkılıyor.")
@@ -99,7 +121,12 @@ def main():
     options = uc.ChromeOptions()
     
     print("Chrome Driver başlatılıyor...")
-    driver = uc.Chrome(options=options, headless=args.headless, use_subprocess=False, version_main=144)
+    # ChromeDriver, kurulu Chrome ile aynı ana sürümde olmalı
+    chrome_path = uc.find_chrome_executable()
+    chrome_version = get_chrome_major_version(chrome_path)
+    print(f"Chrome sürümü: {chrome_version or 'bulunamadı, en güncel ChromeDriver denenecek'}")
+    driver = uc.Chrome(options=options, headless=args.headless, use_subprocess=False,
+                       browser_executable_path=chrome_path, version_main=chrome_version)
 
     send_telegram_message("🤖 BLS İspanya Vize Botu çalışmaya başladı! Slot takibi aktif. 🇪🇸")
 
@@ -820,7 +847,7 @@ def solve_captcha_with_ai(api_key, image_path, target_number=None):
         import json
         
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-2.0-flash')
+        model = genai.GenerativeModel('gemini-3.6-flash')
         img = Image.open(image_path)
         
         prompt = """
